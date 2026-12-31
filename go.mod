@@ -200,4 +200,4 @@ require (
 	zombiezen.com/go/capnproto2 v2.18.2+incompatible // indirect
 )
 
-replace github.com/AFK-in-RL/tsubasa => ../tsubasa
+replace github.com/AFK-in-RL/tsubasa => ./third_party/tsubasa

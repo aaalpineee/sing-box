@@ -7,3 +7,6 @@
 [submodule "clients/desktop"]
 	path = clients/desktop
 	url = https://github.com/SagerNet/sing-box-for-desktop.git
+[submodule "third_party/tsubasa"]
+	path = third_party/tsubasa
+	url = https://github.com/AFK-in-RL/tsubasa.git
