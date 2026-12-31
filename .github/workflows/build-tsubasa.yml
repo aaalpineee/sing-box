@@ -10,6 +10,11 @@ on:
         description: "Version string (optional)"
         required: false
         type: string
+      build_tags:
+        description: "Go build tags for CLI binaries"
+        required: false
+        default: "with_quic,with_gvisor,with_acme,with_wireguard,badlinkname,tfogo_checklinkname0"
+        type: string
       build_apk:
         description: "Build Android APKs (official-id & coexist)"
         required: false
@@ -75,7 +80,10 @@ jobs:
           fi
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-          TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          TAGS="${{ inputs.build_tags }}"
+          if [ -z "$TAGS" ]; then
+            TAGS="with_quic,with_gvisor,with_acme,with_wireguard,badlinkname,tfogo_checklinkname0"
+          fi
           LDFLAGS_SHARED="$(cat release/LDFLAGS)"
           OUT_DIR="dist/sing-box-${VERSION}-${GOOS}-${GOARCH}"
           mkdir -p "$OUT_DIR"
