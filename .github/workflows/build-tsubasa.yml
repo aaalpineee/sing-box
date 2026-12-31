@@ -10,6 +10,11 @@ on:
         description: "Version string (optional)"
         required: false
         type: string
+      build_apk:
+        description: "Build Android APKs (official-id & coexist)"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -99,8 +104,195 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
 
+  build_android_library:
+    if: github.event_name != 'workflow_dispatch' || inputs.build_apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Init tsubasa submodule
+        run: |
+          git submodule update --init --depth 1 third_party/tsubasa
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.2"
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Align tsubasa go.mod Go version to 1.26.2
+        run: |
+          sed -i 's/^go .*/go 1.26.2/' third_party/tsubasa/go.mod
+
+      - name: Setup Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+
+      - name: Setup OpenJDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set version tag for libbox
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="${GITHUB_REF_NAME:-1.14.2-tsubasa}"
+          fi
+          VERSION_CLEAN="${VERSION#v}"
+          git tag -f "v${VERSION_CLEAN}"
+
+      - name: Build libbox.aar (android/arm64)
+        env:
+          GOTOOLCHAIN: local
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          make lib_install
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64
+
+      - name: Upload libbox.aar
+        uses: actions/upload-artifact@v4
+        with:
+          name: libbox-android-arm64
+          path: libbox.aar
+          retention-days: 1
+
+  build_android_apk:
+    needs: build_android_library
+    if: github.event_name != 'workflow_dispatch' || inputs.build_apk
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: official-id
+            application_id: io.nekohasekai.sfa
+            app_label: ""
+          - variant: coexist
+            application_id: io.nekohasekai.sfa.tsubasa
+            app_label: "sing-box (tsubasa)"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout Android client submodule
+        run: |
+          git submodule update --init --depth 1 clients/android
+          cd clients/android
+          git submodule update --init --recursive --depth 1
+
+      - name: Setup Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28
+
+      - name: Setup OpenJDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-provider: basic
+
+      - name: Download libbox.aar
+        uses: actions/download-artifact@v4
+        with:
+          name: libbox-android-arm64
+          path: clients/android/app/libs
+
+      - name: Configure variant, version, and ABI split
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="${GITHUB_REF_NAME:-1.14.2-tsubasa}"
+          fi
+          VERSION_CLEAN="${VERSION#v}"
+          echo "VERSION=${VERSION_CLEAN}" >> "$GITHUB_ENV"
+
+          # Update version.properties
+          sed -i "s/^VERSION_NAME=.*/VERSION_NAME=${VERSION_CLEAN}/" clients/android/version.properties
+          sed -i "s/^GO_VERSION=.*/GO_VERSION=go1.26.2/" clients/android/version.properties
+
+          # Limit ABI split to arm64-v8a to match libbox.aar
+          sed -i 's/isUniversalApk = true/isUniversalApk = false/' clients/android/app/build.gradle.kts
+          sed -i 's/include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")/include("arm64-v8a")/' clients/android/app/build.gradle.kts
+
+          # Configure applicationId and app label for coexist variant
+          if [ "${{ matrix.variant }}" != "official-id" ]; then
+            sed -i 's/applicationId = "io.nekohasekai.sfa"/applicationId = "${{ matrix.application_id }}"/' clients/android/app/build.gradle.kts
+            sed -i 's|android:label="@string/app_name"|android:label="${{ matrix.app_label }}"|' clients/android/app/src/main/AndroidManifest.xml
+          fi
+
+      - name: Prepare release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          rm -f clients/android/app/release.keystore
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > clients/android/app/release.keystore
+            cat > clients/android/local.properties << EOF
+          KEYSTORE_PASS=${KEYSTORE_PASS}
+          ALIAS_NAME=${KEY_ALIAS}
+          ALIAS_PASS=${KEY_PASS}
+          EOF
+          else
+            EPHEMERAL_PASS="singbox-tsubasa-build"
+            EPHEMERAL_ALIAS="tsubasa"
+            keytool -genkeypair -v \
+              -keystore clients/android/app/release.keystore \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$EPHEMERAL_ALIAS" \
+              -storepass "$EPHEMERAL_PASS" \
+              -keypass "$EPHEMERAL_PASS" \
+              -dname "CN=sing-box-tsubasa, OU=CI, O=Custom, L=Unknown, ST=Unknown, C=US"
+            cat > clients/android/local.properties << EOF
+          KEYSTORE_PASS=${EPHEMERAL_PASS}
+          ALIAS_NAME=${EPHEMERAL_ALIAS}
+          ALIAS_PASS=${EPHEMERAL_PASS}
+          EOF
+          fi
+
+      - name: Build Android APK (${{ matrix.variant }})
+        working-directory: clients/android
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          ./gradlew --build-cache --parallel :app:assembleOtherRelease
+
+      - name: Rename APK output
+        run: |
+          mkdir -p dist-apk
+          APK_FILE=$(ls clients/android/app/build/outputs/apk/other/release/*arm64-v8a*.apk | head -n 1)
+          cp "$APK_FILE" "dist-apk/SFA-${VERSION}-${{ matrix.variant }}-arm64-v8a.apk"
+          ls -lh dist-apk/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sing-box-android-apk-${{ matrix.variant }}
+          path: dist-apk/*.apk
+
   release:
-    needs: build
+    needs:
+      - build
+      - build_android_apk
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -113,4 +305,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/*.apk
