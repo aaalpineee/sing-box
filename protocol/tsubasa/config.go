@@ -10,13 +10,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/AFK-in-RL/tsubasa/crypto"
 	"github.com/AFK-in-RL/tsubasa/relay"
 	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/service"
@@ -335,6 +338,64 @@ func (n *nullPacketIO) Close() error {
 		close(n.closed)
 	})
 	return nil
+}
+
+func (b *builtClientConfig) setControl(ctrl func(network, address string, c syscall.RawConn) error) {
+	if b.useVia {
+		b.hopCfg.Control = ctrl
+	} else {
+		b.cfg.Control = ctrl
+	}
+}
+
+func buildSocketControl(ctx context.Context, options option.DialerOptions) func(network, address string, c syscall.RawConn) error {
+	networkManager := service.FromContext[adapter.NetworkManager](ctx)
+	platformInterface := service.FromContext[adapter.PlatformInterface](ctx)
+
+	var (
+		controlFunc     control.Func
+		interfaceFinder control.InterfaceFinder
+	)
+	if networkManager != nil {
+		interfaceFinder = networkManager.InterfaceFinder()
+	} else {
+		interfaceFinder = control.NewDefaultInterfaceFinder()
+	}
+
+	if options.BindInterface != "" {
+		controlFunc = control.Append(controlFunc, control.BindToInterface(interfaceFinder, options.BindInterface, -1))
+	}
+	if options.RoutingMark > 0 && C.IsLinux {
+		controlFunc = control.Append(controlFunc, control.RoutingMark(uint32(options.RoutingMark)))
+	}
+
+	disableDefaultBind := options.BindInterface != "" || options.Inet4BindAddress != nil || options.Inet6BindAddress != nil
+	if networkManager != nil {
+		defaultOptions := networkManager.DefaultOptions()
+		if defaultOptions.BindInterface != "" && !disableDefaultBind {
+			controlFunc = control.Append(controlFunc, control.BindToInterface(networkManager.InterfaceFinder(), defaultOptions.BindInterface, -1))
+		} else if (networkManager.AutoDetectInterface() || (platformInterface != nil && platformInterface.UsePlatformAutoDetectInterfaceControl())) && !disableDefaultBind {
+			if platformInterface != nil && platformInterface.UsePlatformNetworkInterfaces() {
+				controlFunc = control.Append(controlFunc, networkManager.ProtectFunc())
+			} else {
+				controlFunc = control.Append(controlFunc, networkManager.AutoDetectInterfaceFunc())
+			}
+		}
+		if options.RoutingMark == 0 && defaultOptions.RoutingMark != 0 && C.IsLinux {
+			controlFunc = control.Append(controlFunc, control.RoutingMark(defaultOptions.RoutingMark))
+		}
+		controlFunc = control.Append(controlFunc, networkManager.AutoRedirectOutputMarkFunc())
+	}
+	if options.ProtectPath != "" {
+		controlFunc = control.Append(controlFunc, control.ProtectPath(options.ProtectPath))
+	}
+	controlFunc = control.Append(controlFunc, control.DisableUDPNetReset())
+	if controlFunc == nil {
+		return nil
+	}
+	return func(network, address string, c syscall.RawConn) error {
+		return controlFunc(network, address, c)
+	}
 }
 
 func formatDestination(destination M.Socksaddr) string {

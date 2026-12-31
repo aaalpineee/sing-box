@@ -31,6 +31,7 @@ type Endpoint struct {
 	router         adapter.Router
 	dnsRouter      adapter.DNSRouter
 	logger         log.ContextLogger
+	dialerOptions  option.DialerOptions
 	localAddresses []netip.Prefix
 	builtCfg       *builtClientConfig
 	useStreams     bool
@@ -77,6 +78,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		router:         router,
 		dnsRouter:      service.FromContext[adapter.DNSRouter](ctx),
 		logger:         logger,
+		dialerOptions:  options.DialerOptions,
 		localAddresses: options.Address,
 		builtCfg:       builtCfg,
 		useStreams:     useStreams,
@@ -108,6 +110,7 @@ func (e *Endpoint) Start(stage adapter.StartStage) error {
 	case adapter.StartStateStart:
 		return e.stack.Start()
 	case adapter.StartStatePostStart:
+		e.builtCfg.setControl(buildSocketControl(e.ctx, e.dialerOptions))
 		runCtx, cancel := context.WithCancel(e.ctx)
 		e.cancel = cancel
 		e.wg.Add(1)

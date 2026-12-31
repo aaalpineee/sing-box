@@ -23,9 +23,10 @@ func RegisterOutbound(registry *outbound.Registry) {
 
 type Outbound struct {
 	outbound.Adapter
-	ctx       context.Context
-	logger    log.ContextLogger
-	builtCfg  *builtClientConfig
+	ctx           context.Context
+	logger        log.ContextLogger
+	dialerOptions option.DialerOptions
+	builtCfg      *builtClientConfig
 	app       *nullPacketIO
 	cancel    context.CancelFunc
 	readyCh   chan struct{}
@@ -47,12 +48,13 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, err
 	}
 	return &Outbound{
-		Adapter:  outbound.NewAdapterWithDialerOptions(C.TypeTsubasa, tag, networks, options.DialerOptions),
-		ctx:      ctx,
-		logger:   logger,
-		builtCfg: builtCfg,
-		readyCh:  make(chan struct{}),
-		closedCh: make(chan struct{}),
+		Adapter:       outbound.NewAdapterWithDialerOptions(C.TypeTsubasa, tag, networks, options.DialerOptions),
+		ctx:           ctx,
+		logger:        logger,
+		dialerOptions: options.DialerOptions,
+		builtCfg:      builtCfg,
+		readyCh:       make(chan struct{}),
+		closedCh:      make(chan struct{}),
 	}, nil
 }
 
@@ -60,6 +62,7 @@ func (o *Outbound) Start(stage adapter.StartStage) error {
 	if stage != adapter.StartStatePostStart {
 		return nil
 	}
+	o.builtCfg.setControl(buildSocketControl(o.ctx, o.dialerOptions))
 	runCtx, cancel := context.WithCancel(o.ctx)
 	o.cancel = cancel
 	o.app = newNullPacketIO()
