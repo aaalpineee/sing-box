@@ -70,7 +70,7 @@ jobs:
           fi
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-          TAGS="with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0"
+          TAGS="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
           LDFLAGS_SHARED="$(cat release/LDFLAGS)"
           OUT_DIR="dist/sing-box-${VERSION}-${GOOS}-${GOARCH}"
           mkdir -p "$OUT_DIR"
