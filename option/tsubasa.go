@@ -66,3 +66,34 @@ type TsubasaEndpointOptions struct {
 	UDPFiltering UDPNATBehavior                   `json:"udp_filtering,omitempty"`
 	UDPNATMax    uint32                           `json:"udp_nat_max,omitempty"`
 }
+
+type TsubasaUser struct {
+	Name     string `json:"name,omitempty"`
+	Password string `json:"password"`
+}
+
+type TsubasaInboundOptions struct {
+	ListenOptions
+	ListenPorts      string             `json:"listen_ports,omitempty"`
+	Password         string             `json:"password,omitempty"`
+	Users            []TsubasaUser      `json:"users,omitempty"`
+	Transport        string             `json:"transport,omitempty"`
+	ObfsPrefix       string             `json:"obfs_prefix,omitempty"`
+	Look             string             `json:"look,omitempty"`
+	LookTarget       string             `json:"look_target,omitempty"`
+	MTU              int                `json:"mtu,omitempty"`
+	Window           string             `json:"window,omitempty"`
+	Policy           string             `json:"policy,omitempty"`
+	Idle             badoption.Duration `json:"idle,omitempty"`
+	Workers          int                `json:"workers,omitempty"`
+	FEC              *TsubasaFECOptions `json:"fec,omitempty"`
+	CC               bool               `json:"cc,omitempty"`
+	MaxRate          string             `json:"max_rate,omitempty"`
+	Reorder          *bool              `json:"reorder,omitempty"`
+	ReorderHold      badoption.Duration `json:"reorder_hold,omitempty"`
+	ReorderDepth     int                `json:"reorder_depth,omitempty"`
+	NoTailRepair     bool               `json:"no_tail_repair,omitempty"`
+	StreamWindow     uint64             `json:"stream_window,omitempty"`
+	ConnWindow       uint64             `json:"conn_window,omitempty"`
+	StreamSendBuffer int                `json:"stream_send_buffer,omitempty"`
+}
