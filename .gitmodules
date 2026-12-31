@@ -3,7 +3,8 @@
 	url = https://github.com/SagerNet/sing-box-for-apple.git
 [submodule "clients/android"]
 	path = clients/android
-	url = https://github.com/SagerNet/sing-box-for-android.git
+	url = https://github.com/aaalpineee/sing-box-for-android.git
+	branch = tsubasa-v1.14.2
 [submodule "clients/desktop"]
 	path = clients/desktop
 	url = https://github.com/SagerNet/sing-box-for-desktop.git
